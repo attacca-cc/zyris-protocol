@@ -8,7 +8,7 @@ use futures_util::StreamExt;
 use zyris::{Datum, Node, NodeKind, Streaming, Transfer};
 use zyris_attacca::{
     attacca_api_capability, AttaccaApi, AttaccaApiCancelTurnRequest, AttaccaApiClient,
-    AttaccaApiPeerLookupRequest, AttaccaApiServer, ZAgent, ZDelivered, ZDeltaKind, ZHistoryQuery,
+    AttaccaApiPeerLookupRequest, AttaccaApiServer, ZAgent, ZDelivered, ZDoc, ZDocCommit, ZDocEntry, ZDeltaKind, ZHistoryQuery,
     ZJob, ZJobFilter, ZJobState, ZJobUpdate, ZMe, ZNewAgent, ZNewJob, ZNewMessage, ZNewProject, ZNewSession,
     ZNewWork, ZFileOffered, ZPeerAddr, ZPeerEntry, ZPeerKind, ZProject, ZProjectUpdate, ZScope, ZSession, ZSessionEvent,
     ZSessionFilter, ZTask, ZTaskDep, ZTaskState, ZTurnFrame, ZTurnStatus, ZUsage, ZWork,
@@ -471,6 +471,75 @@ impl AttaccaApi for StubApi {
             sha256: "0".repeat(64),
         })
     }
+
+    async fn memory_recall(
+        &self,
+        query: String,
+        session_id: Option<String>,
+        budget_tokens: Option<u32>,
+    ) -> zyris::Result<serde_json::Value> {
+        Ok(serde_json::json!({
+            "rendered": format!("recalled for {query}"),
+            "session_id": session_id,
+            "budget_tokens": budget_tokens,
+        }))
+    }
+
+    async fn memory_search(&self, query: String) -> zyris::Result<serde_json::Value> {
+        Ok(serde_json::json!({ "answer": query }))
+    }
+
+    async fn memory_status(&self) -> zyris::Result<serde_json::Value> {
+        Ok(serde_json::json!({ "nodes": 3 }))
+    }
+
+    async fn memory_remember(
+        &self,
+        statement: String,
+        kind: Option<String>,
+        _project_id: Option<String>,
+    ) -> zyris::Result<serde_json::Value> {
+        Ok(serde_json::json!({ "statement": statement, "kind": kind.unwrap_or("note".into()) }))
+    }
+
+    async fn docs_list(
+        &self,
+        _project_id: String,
+        path: Option<String>,
+    ) -> zyris::Result<Vec<ZDocEntry>> {
+        let dir = path.unwrap_or_else(|| "docs".into());
+        Ok(vec![ZDocEntry {
+            name: "2026-12-03.md".into(),
+            path: format!("{dir}/2026-12-03.md"),
+            is_dir: false,
+            size: 42,
+        }])
+    }
+
+    async fn docs_read(&self, _project_id: String, path: String) -> zyris::Result<ZDoc> {
+        Ok(ZDoc {
+            path,
+            content: "# Journal".into(),
+            rev: None,
+        })
+    }
+
+    async fn docs_append(
+        &self,
+        _project_id: String,
+        path: String,
+        entry: String,
+        _message: Option<String>,
+    ) -> zyris::Result<ZDocCommit> {
+        Ok(ZDocCommit {
+            commit: if entry.is_empty() {
+                String::new()
+            } else {
+                "c1".into()
+            },
+            path,
+        })
+    }
 }
 
 fn server_node() -> Node {
@@ -493,7 +562,7 @@ fn descriptor_matches_the_reserved_name() {
     let descriptor = attacca_api_capability();
     assert_eq!(descriptor.name, ATTACCA_API_CAPABILITY);
     assert_eq!(descriptor.version, 1);
-    assert_eq!(descriptor.tools.len(), 39);
+    assert_eq!(descriptor.tools.len(), 46);
     // A credential exists to create nodes, so nothing on this surface registers, lists or deletes
     // one any more. A deployment still serving these would be one this crate cannot call.
     for gone in ["register_node", "list_nodes", "delete_node"] {
@@ -1124,4 +1193,70 @@ async fn peer_relay_and_request_file_cross_the_wire() {
     let offered = api.request_file("f-1".into()).await.unwrap();
     assert_eq!(offered.transfer_id, "t-1");
     assert_eq!(offered.size, 3);
+}
+
+/// Memory and project docs: what a Claude Code plugin's sidecar calls to recall memory and keep the
+/// project journal. All unary, and the memory answers pass the deployment's JSON through untouched.
+#[tokio::test]
+async fn memory_and_docs_round_trip() {
+    let api = client().await;
+
+    let recall = api
+        .memory_recall("staging db".into(), Some("cc:s1".into()), Some(800))
+        .await
+        .unwrap();
+    assert_eq!(recall["rendered"], "recalled for staging db");
+    assert_eq!(recall["session_id"], "cc:s1");
+    assert_eq!(recall["budget_tokens"], 800);
+    assert_eq!(api.memory_status().await.unwrap()["nodes"], 3);
+    assert_eq!(
+        api.memory_search("why".into()).await.unwrap()["answer"],
+        "why"
+    );
+    let kept = api
+        .memory_remember("tabs, not spaces".into(), None, None)
+        .await
+        .unwrap();
+    assert_eq!(kept["kind"], "note");
+
+    let listed = api
+        .docs_list("p1".into(), Some("docs/journal".into()))
+        .await
+        .unwrap();
+    assert_eq!(listed[0].path, "docs/journal/2026-12-03.md");
+    let doc = api
+        .docs_read("p1".into(), "docs/journal/2026-12-03.md".into())
+        .await
+        .unwrap();
+    assert_eq!(doc.content, "# Journal");
+    let commit = api
+        .docs_append("p1".into(), doc.path.clone(), "## 10:00 — x".into(), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        commit,
+        ZDocCommit {
+            commit: "c1".into(),
+            path: doc.path
+        }
+    );
+
+    let descriptor = attacca_api_capability();
+    for name in [
+        "memory_recall",
+        "memory_search",
+        "memory_status",
+        "memory_remember",
+        "docs_list",
+        "docs_read",
+        "docs_append",
+    ] {
+        assert_eq!(
+            descriptor.tool(name).unwrap().transfer,
+            Transfer::Unary,
+            "{name}"
+        );
+    }
+    assert!(ZScope::ALL.contains(&ZScope::MemoryRead));
+    assert!(ZScope::ALL.contains(&ZScope::MemoryWrite));
 }

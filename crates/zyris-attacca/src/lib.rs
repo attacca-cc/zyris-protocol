@@ -71,6 +71,13 @@ pub enum ZScope {
     KanbanRead,
     #[serde(rename = "kanban:write")]
     KanbanWrite,
+    /// The account's long-term memory: `memory_recall`, `memory_search`, `memory_status`.
+    #[serde(rename = "memory:read")]
+    MemoryRead,
+    /// Saving a sentence to memory with `memory_remember`. Apart from the read half so a node that
+    /// only injects recalled context never holds the right to change what is remembered.
+    #[serde(rename = "memory:write")]
+    MemoryWrite,
     /// The account-wide event stream, including `turn_events`. One scope rather than the union of
     /// every read scope: a partially-scoped stream that silently omits frame kinds is worse than no
     /// stream, because a caller cannot tell "nothing happened" from "you weren't allowed to see it".
@@ -86,7 +93,7 @@ pub enum ZScope {
 impl ZScope {
     /// Every scope, in the order Attacca lists them. Useful for a node that wants to ask for
     /// everything and let the approving user cut it down.
-    pub const ALL: [ZScope; 18] = [
+    pub const ALL: [ZScope; 20] = [
         ZScope::AgentsRead,
         ZScope::AgentsWrite,
         ZScope::ProjectsRead,
@@ -103,6 +110,8 @@ impl ZScope {
         ZScope::ArtifactsWrite,
         ZScope::KanbanRead,
         ZScope::KanbanWrite,
+        ZScope::MemoryRead,
+        ZScope::MemoryWrite,
         ZScope::EventsRead,
         ZScope::PeersWrite,
     ];
@@ -126,6 +135,8 @@ impl ZScope {
             ZScope::ArtifactsWrite => "artifacts:write",
             ZScope::KanbanRead => "kanban:read",
             ZScope::KanbanWrite => "kanban:write",
+            ZScope::MemoryRead => "memory:read",
+            ZScope::MemoryWrite => "memory:write",
             ZScope::EventsRead => "events:read",
             ZScope::PeersWrite => "peers:write",
         }
@@ -742,6 +753,33 @@ pub struct ZFileOffered {
     pub sha256: String,
 }
 
+/// One entry of a project's `docs/` tree, as [`AttaccaApi::docs_list`] returns it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ZDocEntry {
+    pub name: String,
+    /// Project-relative, always under `docs/`: `docs/journal/2026-12-03.md`.
+    pub path: String,
+    pub is_dir: bool,
+    pub size: u64,
+}
+
+/// A project document at its live version, as [`AttaccaApi::docs_read`] returns it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ZDoc {
+    pub path: String,
+    pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rev: Option<String>,
+}
+
+/// What [`AttaccaApi::docs_append`] committed. `commit` is empty when nothing was written: an empty
+/// entry, or one the document already contains word for word.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ZDocCommit {
+    pub commit: String,
+    pub path: String,
+}
+
 #[zyris::capability(name = "attacca_api", version = 1)]
 pub trait AttaccaApi {
     /// Identify the account this connection is authorized as, and the scopes it was granted.
@@ -958,6 +996,64 @@ pub trait AttaccaApi {
     /// receives from any peer; this returns once the offer was taken. Refused for a connection that is
     /// not a node, or a node that has not published a peer address. `files:read`.
     async fn request_file(&self, file_id: String) -> zyris::Result<ZFileOffered>;
+
+    // Memory and project docs. Added within version 1, so an older deployment answers
+    // `method_not_found`; a node treats that as "no memory here" rather than as a failure.
+    //
+    // The memory tools answer with the deployment's own JSON, the same body its REST surface
+    // (`/v1/memory/*`) returns, rather than a shape frozen here: what a recall carries is the
+    // memory engine's to evolve, and a node mostly passes it on to a model.
+
+    /// Recall the memory a prompt needs: the block Attacca would inject into its own turn, under
+    /// `rendered`, plus the nodes and claims it was built from. `session_id` is the caller's
+    /// conversation in the external namespace (`cc:<id>`); pass the same one across a conversation
+    /// and recall is diff-only, so nothing is injected twice. `memory:read`.
+    async fn memory_recall(
+        &self,
+        query: String,
+        session_id: Option<String>,
+        budget_tokens: Option<u32>,
+    ) -> zyris::Result<serde_json::Value>;
+
+    /// Answer a question from memory. The expensive read: use it when the recalled block does not
+    /// cover what was decided or asked before. `memory:read`.
+    async fn memory_search(&self, query: String) -> zyris::Result<serde_json::Value>;
+
+    /// How much memory the account holds: live nodes and claims, and the last consolidation.
+    /// `memory:read`.
+    async fn memory_status(&self) -> zyris::Result<serde_json::Value>;
+
+    /// Remember a sentence in the user's own words. `kind` is `note` (the default), `decision`,
+    /// `open_question` or `rationale`; without a `project_id` the note belongs to the account and
+    /// every session recalls it. `memory:write`.
+    async fn memory_remember(
+        &self,
+        statement: String,
+        kind: Option<String>,
+        project_id: Option<String>,
+    ) -> zyris::Result<serde_json::Value>;
+
+    /// List a directory of a project's `docs/` tree; `path` defaults to `docs`. The project's
+    /// journal is `docs/journal/YYYY-MM-DD.md`. Refused outside `docs/`. `projects:read`.
+    async fn docs_list(
+        &self,
+        project_id: String,
+        path: Option<String>,
+    ) -> zyris::Result<Vec<ZDocEntry>>;
+
+    /// Read a project document at its live version. Refused outside `docs/`. `projects:read`.
+    async fn docs_read(&self, project_id: String, path: String) -> zyris::Result<ZDoc>;
+
+    /// Append an entry to a project document, creating it when absent. Append-only by design: a
+    /// journal day is written to by every session, and a whole-file write would take the others'
+    /// entries with it. Refused outside `docs/`. `projects:write`.
+    async fn docs_append(
+        &self,
+        project_id: String,
+        path: String,
+        entry: String,
+        message: Option<String>,
+    ) -> zyris::Result<ZDocCommit>;
 }
 
 #[cfg(test)]
