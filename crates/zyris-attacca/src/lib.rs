@@ -6,9 +6,10 @@
 //! client up on connect and drives agents, projects, jobs and threads over the same websocket it
 //! serves its own tools on.
 //!
-//! Attacca's composer has three kinds of chat, and each is one call here: "Chat" is `create_job`,
-//! "Plan" is `create_job` with `plan_mode`, and "Thread" is `create_thread`. Bare sessions and works
-//! are no longer started from Attacca's UI; their tools stay for what already exists.
+//! Attacca's composer has four kinds of chat, and each is one call here: "Chat" is `create_job`,
+//! "Plan" is `create_job` with `plan_mode`, "Ghost" is `create_job` with `ghost`, and "Thread" is
+//! `create_thread`. Bare sessions and works are no longer started from Attacca's UI; their tools
+//! stay for what already exists.
 //!
 //! It sits in its own crate rather than in `zyris-caps` because `zyris-caps` is the catalogue of
 //! things a node implements, and this is the one surface a node only ever calls.
@@ -439,6 +440,12 @@ pub struct ZNewJob {
     /// reports the low-confidence ones back to the agent.
     #[serde(default)]
     pub factcheck: bool,
+    /// Ghost mode: the job's session neither reads nor writes long-term memory — no recall, no
+    /// episodes or claims recorded, no user habits or project card in its prompt. Set once, at
+    /// creation; there is no toggle, because a session whose memory was half-on already carries
+    /// what it was meant to keep out. A deployment that predates the field ignores it.
+    #[serde(default)]
+    pub ghost: bool,
     /// Attachments for the opening message, the same way `send_message` takes them. Text datums are
     /// folded into `message`; files land in the account's workspace.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -780,6 +787,44 @@ pub struct ZFileOffered {
     pub name: String,
     pub size: u64,
     pub sha256: String,
+}
+
+/// Which artifacts [`AttaccaApi::list_artifacts`] lists. **Exactly one field is set**; none, or
+/// more than one, is refused with `invalid_params`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ZArtifactFilter {
+    /// The artifacts one session wrote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    /// The artifacts of one job — its sessions'.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job_id: Option<String>,
+    /// The artifacts of every job in one thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
+}
+
+/// One artifact, at its latest revision: a file an agent made, as opposed to one it was given.
+/// Fetch the bytes with [`AttaccaApi::request_file`] on `id`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ZArtifact {
+    /// The file id of this revision — what `request_file` takes.
+    pub id: String,
+    /// The file name, extension included.
+    pub name: String,
+    /// The display title, when one was derived (a markdown document's first heading, say).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub content_type: String,
+    pub size: u64,
+    /// Which revision this is, from 1.
+    pub version: i32,
+    /// The session that wrote this revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    /// RFC 3339.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
 }
 
 /// What [`AttaccaApi::send_chat`] takes: a message into a session, as the web chat sends one.
@@ -1782,6 +1827,13 @@ pub trait AttaccaApi {
     /// receives from any peer; this returns once the offer was taken. Refused for a connection that is
     /// not a node, or a node that has not published a peer address. `files:read`.
     async fn request_file(&self, file_id: String) -> zyris::Result<ZFileOffered>;
+
+    /// The artifacts of one session, job or thread — see [`ZArtifactFilter`] — at their latest
+    /// revision, newest first. Plans and uploads are not artifacts and are not listed. `files:read`.
+    ///
+    /// Added within version 1, so an older deployment answers `capability_not_announced` or an
+    /// unknown-tool error; a node has no list to show then.
+    async fn list_artifacts(&self, filter: ZArtifactFilter) -> zyris::Result<Vec<ZArtifact>>;
 }
 
 #[cfg(test)]
