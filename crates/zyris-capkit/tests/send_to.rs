@@ -194,6 +194,9 @@ impl AttaccaApi for StubRendezvous {
     async fn request_file(&self, _file_id: String) -> Result<zyris_attacca::ZFileOffered> {
         unused()
     }
+    async fn list_artifacts(&self, _f: zyris_attacca::ZArtifactFilter) -> Result<Vec<zyris_attacca::ZArtifact>> {
+        unused()
+    }
     async fn send_chat(&self, _m: zyris_attacca::ZChatMessage) -> Result<zyris_attacca::ZTurnAck> {
         unused()
     }
