@@ -194,6 +194,47 @@ impl AttaccaApi for StubRendezvous {
     async fn request_file(&self, _file_id: String) -> Result<zyris_attacca::ZFileOffered> {
         unused()
     }
+    async fn memory_recall(
+        &self,
+        _query: String,
+        _session_id: Option<String>,
+        _budget_tokens: Option<u32>,
+    ) -> Result<serde_json::Value> {
+        unused()
+    }
+    async fn memory_search(&self, _query: String) -> Result<serde_json::Value> {
+        unused()
+    }
+    async fn memory_status(&self) -> Result<serde_json::Value> {
+        unused()
+    }
+    async fn memory_remember(
+        &self,
+        _statement: String,
+        _kind: Option<String>,
+        _project_id: Option<String>,
+    ) -> Result<serde_json::Value> {
+        unused()
+    }
+    async fn docs_list(
+        &self,
+        _project_id: String,
+        _path: Option<String>,
+    ) -> Result<Vec<zyris_attacca::ZDocEntry>> {
+        unused()
+    }
+    async fn docs_read(&self, _project_id: String, _path: String) -> Result<zyris_attacca::ZDoc> {
+        unused()
+    }
+    async fn docs_append(
+        &self,
+        _project_id: String,
+        _path: String,
+        _entry: String,
+        _message: Option<String>,
+    ) -> Result<zyris_attacca::ZDocCommit> {
+        unused()
+    }
     async fn list_artifacts(&self, _f: zyris_attacca::ZArtifactFilter) -> Result<Vec<zyris_attacca::ZArtifact>> {
         unused()
     }
