@@ -1493,7 +1493,8 @@ pub trait AttaccaApi {
     /// for the account's default project — move or delete the contents first.
     async fn delete_project(&self, project_id: String) -> zyris::Result<()>;
 
-    /// List the caller's sessions.
+    /// List the caller's sessions: the chats a person picks from. A sub-agent's chat is not listed —
+    /// it belongs to the chat that delegated to it, where it shows as a `subagent_update` event.
     async fn list_sessions(&self, filter: ZSessionFilter) -> zyris::Result<Vec<ZSession>>;
 
     /// Create a session. Kept for nodes built before `create_session_with`, which is the same call
