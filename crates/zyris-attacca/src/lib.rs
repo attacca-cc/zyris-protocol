@@ -1829,7 +1829,7 @@ pub trait AttaccaApi {
     async fn request_file(&self, file_id: String) -> zyris::Result<ZFileOffered>;
 
     /// The artifacts of one session, job or thread — see [`ZArtifactFilter`] — at their latest
-    /// revision, newest first. Plans and uploads are not artifacts and are not listed. `files:read`.
+    /// revision, newest first. Plans and uploads are not artifacts and are not listed. `artifacts:read`.
     ///
     /// Added within version 1, so an older deployment answers `capability_not_announced` or an
     /// unknown-tool error; a node has no list to show then.
