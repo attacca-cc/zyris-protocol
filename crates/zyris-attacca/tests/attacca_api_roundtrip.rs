@@ -22,6 +22,7 @@ use zyris_attacca::{
     ZThreadDetail, ZThreadFilter, ZThreadFollowUp, ZThreadSummary, ZThreadUpdate, ZTurnAck,
     ZVerification, ZVerificationOutcome,
 };
+use zyris_attacca::{ZArtifact, ZArtifactFilter};
 
 struct StubApi;
 
@@ -414,6 +415,10 @@ impl AttaccaApi for StubApi {
         created.description = Some(job.message);
         created.project_id = job.project_id;
         created.planning = job.planning;
+        // Stub: a ghost job says so in its title, so the flag is seen to have crossed.
+        if job.ghost {
+            created.title = "ghost".into();
+        }
         Ok(created)
     }
 
@@ -660,6 +665,21 @@ impl AttaccaApi for StubApi {
             },
             path,
         })
+    }
+
+    // Stub: one artifact per scope, named after the scope it was asked for.
+    async fn list_artifacts(&self, filter: ZArtifactFilter) -> zyris::Result<Vec<ZArtifact>> {
+        let scope = filter.job_id.or(filter.thread_id).or(filter.session_id).unwrap_or_default();
+        Ok(vec![ZArtifact {
+            id: "f-1".into(),
+            name: format!("{scope}.md"),
+            title: Some("Report".into()),
+            content_type: "text/markdown".into(),
+            size: 3,
+            version: 2,
+            session_id: Some("session-1".into()),
+            created_at: None,
+        }])
     }
 
     // Stub: route anything that asks for it to a new job in a new thread.
@@ -955,7 +975,7 @@ fn descriptor_matches_the_reserved_name() {
     let descriptor = attacca_api_capability();
     assert_eq!(descriptor.name, ATTACCA_API_CAPABILITY);
     assert_eq!(descriptor.version, 1);
-    assert_eq!(descriptor.tools.len(), 78);
+    assert_eq!(descriptor.tools.len(), 79);
     // A credential exists to create nodes, so nothing on this surface registers, lists or deletes
     // one any more. A deployment still serving these would be one this crate cannot call.
     for gone in ["register_node", "list_nodes", "delete_node"] {
@@ -1001,6 +1021,7 @@ fn rendezvous_tools_are_in_the_descriptor() {
         "peer_list",
         "peer_relay",
         "request_file",
+        "list_artifacts",
     ] {
         let tool = descriptor.tool(name).unwrap_or_else(|| panic!("{name} is missing"));
         assert_eq!(tool.transfer, Transfer::Unary, "{name}");
@@ -1354,6 +1375,7 @@ async fn job_crud_round_trips() {
             planning: false,
             plan_mode: false,
             factcheck: false,
+            ghost: false,
             data: Vec::new(),
         })
         .await
@@ -1860,4 +1882,46 @@ fn job_scope_wire_shape_and_its_default() {
         serde_json::to_value(&standalone).unwrap(),
         serde_json::json!({ "scope": { "kind": "standalone" } })
     );
+}
+
+#[tokio::test]
+async fn a_ghost_job_crosses_the_wire() {
+    let api = client().await;
+    let created = api
+        .create_job(ZNewJob {
+            message: "Look this up and forget it".into(),
+            agent_id: None,
+            project_id: None,
+            timezone: None,
+            planning: false,
+            plan_mode: false,
+            factcheck: false,
+            ghost: true,
+            data: Vec::new(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(created.title, "ghost");
+}
+
+/// A node built before the field sends no `ghost`, and its jobs keep their memory.
+#[test]
+fn a_job_from_an_older_node_is_not_ghost() {
+    let job: ZNewJob = serde_json::from_value(serde_json::json!({ "message": "hi" })).unwrap();
+    assert!(!job.ghost);
+    let wire = serde_json::to_value(ZNewJob { ghost: true, ..job }).unwrap();
+    assert_eq!(wire["ghost"], true);
+}
+
+#[tokio::test]
+async fn list_artifacts_crosses_the_wire() {
+    let api = client().await;
+    let listed = api
+        .list_artifacts(ZArtifactFilter { job_id: Some("job-1".into()), ..Default::default() })
+        .await
+        .unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].name, "job-1.md");
+    assert_eq!(listed[0].version, 2);
+    assert_eq!(listed[0].title.as_deref(), Some("Report"));
 }

@@ -235,6 +235,9 @@ impl AttaccaApi for StubRendezvous {
     ) -> Result<zyris_attacca::ZDocCommit> {
         unused()
     }
+    async fn list_artifacts(&self, _f: zyris_attacca::ZArtifactFilter) -> Result<Vec<zyris_attacca::ZArtifact>> {
+        unused()
+    }
     async fn send_chat(&self, _m: zyris_attacca::ZChatMessage) -> Result<zyris_attacca::ZTurnAck> {
         unused()
     }
